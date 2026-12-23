@@ -6,8 +6,9 @@ set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 JAVA_HOME="${JAVA_HOME:-/workspace/toolchain/jdk-17.0.21.1+2}"
 BT="${BT:-/workspace/toolchain/bt/android-14}"
-ANDROID_JAR="${ANDROID_JAR:-/workspace/toolchain/android-33.jar}"
+ANDROID_JAR="${ANDROID_JAR:-/workspace/toolchain/android-35.jar}"
 OUT="$ROOT/out"
+TARGET_SDK="${TARGET_SDK:-35}"
 VER="${VER:-1.0}"
 VCODE="${VCODE:-1}"
 
@@ -23,6 +24,7 @@ if [ -f "$LOCK" ]; then
     echo "point ANDROID_JAR at the pinned platform jar, or update toolchain.lock on purpose" >&2
     exit 2
   fi
+  TARGET_SDK="$(sed -n 's/^target_sdk=//p' "$LOCK")"
   WANT_BT="$(sed -n 's/^build_tools=//p' "$LOCK")"
   GOT_BT="$(sed -n 's/^Pkg.Revision=//p' "$BT/source.properties" 2>/dev/null | head -1)"
   if [ -n "$WANT_BT" ] && [ "$WANT_BT" != "$GOT_BT" ]; then
@@ -43,7 +45,7 @@ echo "2/7 aapt2 link"
   -I "$ANDROID_JAR" \
   --manifest "$ROOT/app/AndroidManifest.xml" \
   --min-sdk-version 26 \
-  --target-sdk-version 33 \
+  --target-sdk-version "$TARGET_SDK" \
   --version-code "$VCODE" \
   --version-name "$VER" \
   --java "$OUT/gen" \

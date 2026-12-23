@@ -1,8 +1,9 @@
 # Pinned build toolchain for Flash.
 # build.sh refuses to build when the android.jar it finds is not this one, so a
 # different machine cannot silently change compileSdk under us.
-android_jar_sha256=2641cc62ed52448058f8faab9e6267df54bb67a2ce82c112c4c49ef1e868499a
-platform=android-33
-compile_sdk=33
+android_jar_sha256=4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b
+platform=android-35
+compile_sdk=35
 build_tools=34.0.0
+target_sdk=35
 jdk=17

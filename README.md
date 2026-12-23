@@ -32,4 +32,4 @@ The signing key lives in `keystore/flash.jks`; keep it, every future version has
 - `core/` — plain Java, no Android imports: wire protocol, sender, receiver, HTTP server. `core/Harness.java` and `core/HttpTest.java` exercise them on a desktop JVM.
 - `app/` — the Android activity, Wi-Fi Direct, hotspot, UDP discovery, UI.
 
-Package `com.eslam.flash`, minSdk 26, target 33.
+Package `com.eslam.flash`, minSdk 26, target and compile SDK 35.
