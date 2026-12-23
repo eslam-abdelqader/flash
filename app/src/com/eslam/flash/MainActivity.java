@@ -59,6 +59,8 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     private static final int REQ_PERM = 10;
     private static final int REQ_FILES = 11;
     private static final int REQ_PICK = 12;
+    private static final int REQ_MEDIA_HOME = 13;
+    private static final String KEY_ASKED_MEDIA = "asked_media";
 
     private enum State { IDLE, WAIT, SCAN, TRANSFER, DONE, IOS }
 
@@ -79,6 +81,9 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     private ImageView qrUrl;
     private TextView wifiText;
     private TextView urlText;
+    private View recentBox;
+    private LinearLayout recentRows;
+    private TransferSender.Item directItem;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<TransferSender.Item> pendingItems = new ArrayList<>();
@@ -134,8 +139,7 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         btnReceive = findViewById(R.id.btnReceive);
         btnSend = findViewById(R.id.btnSend);
         btnBack = findViewById(R.id.btnBack);
-        findViewById(R.id.btnMenu).setOnClickListener(v ->
-                startActivity(new Intent(this, MenuActivity.class)));
+        findViewById(R.id.btnMenu).setOnClickListener(this::showMenu);
         btnIphone = findViewById(R.id.btnIphone);
         btnFiles = findViewById(R.id.btnFiles);
         devicesScroll = findViewById(R.id.devicesScroll);
@@ -144,6 +148,8 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         qrUrl = findViewById(R.id.qrUrl);
         wifiText = findViewById(R.id.wifiText);
         urlText = findViewById(R.id.urlText);
+        recentBox = findViewById(R.id.recentBox);
+        recentRows = findViewById(R.id.recentRows);
 
         btnReceive.setOnClickListener(v -> {
             if (ensurePerms(1)) startReceive();
@@ -163,6 +169,43 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         btnFiles.setOnClickListener(v -> {
             if (state == State.IOS) openPicker(true);
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && "pc".equals(intent.getStringExtra("mode"))) {
+            if (ensurePerms(3)) startIos();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        askMediaOnce();
+        refreshRecent();
+    }
+
+    /** One system prompt on the first launch, so the recent strip works from then on. */
+    private void askMediaOnce() {
+        if (ensureReadable()) return;
+        if (getSharedPreferences(MenuActions.PREFS, MODE_PRIVATE).getBoolean(KEY_ASKED_MEDIA, false)) return;
+        getSharedPreferences(MenuActions.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ASKED_MEDIA, true).apply();
+        List<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33) {
+            need.add(Manifest.permission.READ_MEDIA_IMAGES);
+            need.add(Manifest.permission.READ_MEDIA_VIDEO);
+        } else {
+            need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+        final String[] perms = need.toArray(new String[0]);
+        findViewById(R.id.btnMenu).postDelayed(() -> {
+            try {
+                requestPermissions(perms, REQ_MEDIA_HOME);
+            } catch (Exception ignored) {
+            }
+        }, 400);
     }
 
     @Override
@@ -247,6 +290,10 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_MEDIA_HOME) {
+            refreshRecent();
+            return;
+        }
         if (requestCode != REQ_PERM) return;
         boolean granted = true;
         for (int r : results) if (r != PackageManager.PERMISSION_GRANTED) granted = false;
@@ -408,6 +455,13 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     private void pickPeer(String ip) {
         if (state != State.SCAN) return;
         peerIp = ip;
+        if (directItem != null) {
+            pendingItems.clear();
+            pendingItems.add(directItem);
+            directItem = null;
+            doSend();
+            return;
+        }
         setStatus("بيتصل…");
         openPicker();
     }
@@ -457,6 +511,13 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
             bindP2pNetwork();
             if (state != State.SCAN) return;
             peerIp = hostIp;
+            if (directItem != null) {
+                pendingItems.clear();
+                pendingItems.add(directItem);
+                directItem = null;
+                doSend();
+                return;
+            }
             setStatus("بيتصل…");
             openPicker();
         });
@@ -526,6 +587,105 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
             }
         });
         hotspot.start();
+    }
+
+    /** The newest files on the device: Downloads first, then recent media. */
+    private void refreshRecent() {
+        if (recentBox == null || recentRows == null) return;
+        recentRows.removeAllViews();
+        if (state != State.IDLE) {
+            recentBox.setVisibility(View.GONE);
+            return;
+        }
+        List<Object[]> found = new ArrayList<>();
+        if (!ensureReadable()) {
+            recentBox.setVisibility(View.GONE);
+            return;
+        }
+        android.net.Uri files = MediaStore.Files.getContentUri("external");
+        String[] projection = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED};
+        try (Cursor c = getContentResolver().query(files, projection, null, null,
+                MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
+            if (c != null) {
+                int taken = 0;
+                while (c.moveToNext() && taken < 3) {
+                    String name = c.getString(1);
+                    long size = c.isNull(2) ? 0 : c.getLong(2);
+                    if (name == null || size <= 0) continue;
+                    android.net.Uri uri = android.content.ContentUris.withAppendedId(files, c.getLong(0));
+                    found.add(new Object[]{name, size, uri});
+                    taken++;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (found.isEmpty()) {
+            recentBox.setVisibility(View.GONE);
+            return;
+        }
+        for (Object[] row : found) {
+            final String name = (String) row[0];
+            final long size = (Long) row[1];
+            final android.net.Uri uri = (android.net.Uri) row[2];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            item.setBackgroundResource(R.drawable.bg_item);
+            item.setPadding(dp(10), dp(6), dp(10), dp(6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+            lp.bottomMargin = dp(6);
+            item.setLayoutParams(lp);
+
+            TextView badge = new TextView(this);
+            badge.setText(extensionOf(name));
+            badge.setTextSize(10);
+            badge.setGravity(android.view.Gravity.CENTER);
+            badge.setTextColor(0xFF1B6EF3);
+            badge.setBackgroundResource(R.drawable.bg_grey);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(26));
+            blp.setMarginEnd(dp(10));
+            badge.setLayoutParams(blp);
+            item.addView(badge);
+
+            TextView label = new TextView(this);
+            label.setText(name);
+            label.setTextSize(14);
+            label.setTextColor(0xFF12203B);
+            label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            label.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            item.addView(label);
+
+            TextView sizeView = new TextView(this);
+            sizeView.setText(Proto.human(size));
+            sizeView.setTextSize(12);
+            sizeView.setTextColor(0xFF6B7488);
+            item.addView(sizeView);
+
+            item.setOnClickListener(v -> {
+                directItem = new TransferSender.Item(name, new UriSource(uri, name, size));
+                if (state == State.IDLE) startSend();
+            });
+            recentRows.addView(item);
+        }
+        recentBox.setVisibility(View.VISIBLE);
+    }
+
+    private boolean ensureReadable() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+        }
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private String extensionOf(String name) {
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0 || dot == name.length() - 1) return "FILE";
+        String ext = name.substring(dot + 1).toUpperCase(Locale.US);
+        return ext.length() > 4 ? ext.substring(0, 4) : ext;
     }
 
     /** Draws the two QR codes: the hotspot to join, and the page to open. */
@@ -842,6 +1002,8 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         iosScroll.setVisibility(ios ? View.VISIBLE : View.GONE);
         btnFiles.setVisibility(ios ? View.VISIBLE : View.GONE);
         actions.setVisibility(idle ? View.VISIBLE : View.GONE);
+        if (!idle) recentBox.setVisibility(View.GONE);
+        else if (recentRows.getChildCount() > 0) recentBox.setVisibility(View.VISIBLE);
         devicesLabel.setVisibility(scan ? View.VISIBLE : View.GONE);
         devicesScroll.setVisibility(scan ? View.VISIBLE : View.GONE);
         bar.setVisibility(transfer || state == State.DONE ? View.VISIBLE : View.GONE);
@@ -879,6 +1041,7 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         peerIp = null;
         receivedFiles.clear();
         pendingItems.clear();
+        directItem = null;
         offered.clear();
         lanPeers.clear();
         p2pPeerAddresses.clear();
@@ -950,11 +1113,35 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     }
 
     private String deviceName() {
-        String saved = getSharedPreferences(MenuActivity.PREFS, MODE_PRIVATE)
-                .getString(MenuActivity.KEY_NAME, null);
-        if (saved != null && !saved.trim().isEmpty()) return saved.trim();
-        String model = Build.MODEL == null ? "Android" : Build.MODEL.trim();
-        return model.isEmpty() ? "Android" : model;
+        return MenuActions.deviceName(this);
+    }
+
+    /** Small popup under the menu icon, dismissing on a tap outside. */
+    private void showMenu(View anchor) {
+        android.widget.PopupMenu popup = new android.widget.PopupMenu(this, anchor);
+        popup.getMenu().add(0, 1, 0, "مشاركة للكمبيوتر");
+        popup.getMenu().add(0, 2, 1, "معلوماتي");
+        popup.getMenu().add(0, 3, 2, "دعوة");
+        popup.getMenu().add(0, 4, 3, "حول");
+        popup.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    MenuActions.shareToPc(this);
+                    return true;
+                case 2:
+                    MenuActions.showInfo(this);
+                    return true;
+                case 3:
+                    MenuActions.invite(this);
+                    return true;
+                case 4:
+                    MenuActions.showAbout(this);
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        popup.show();
     }
 
     private File receiveDir() {
