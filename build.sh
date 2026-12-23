@@ -52,7 +52,7 @@ echo "2/7 aapt2 link"
   "$OUT/res"/*.flat
 
 echo "3/7 javac"
-find "$ROOT/core" "$ROOT/app/src" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
+find "$ROOT/core" "$ROOT/app/src" "$OUT/gen" -name '*.java' | LC_ALL=C sort > "$OUT/sources.txt"
 set +e
 javac -encoding UTF-8 -source 8 -target 8 -nowarn -classpath "$ANDROID_JAR" -d "$OUT/classes" @"$OUT/sources.txt" > "$OUT/javac.log" 2>&1
 JRC=$?
@@ -61,7 +61,7 @@ grep -v -e 'bootstrap class path' -e '^Note:' "$OUT/javac.log" | tail -30 || tru
 if [ $JRC -ne 0 ]; then echo "javac failed"; exit 1; fi
 
 echo "4/7 d8"
-find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
+find "$OUT/classes" -name '*.class' | LC_ALL=C sort > "$OUT/classes.txt"
 "$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" @"$OUT/classes.txt" 2>&1 | tail -5
 
 echo "5/7 package"
