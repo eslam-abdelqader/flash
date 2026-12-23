@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
@@ -22,15 +23,20 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
+import android.graphics.Bitmap;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.eslam.flash.core.HttpShare;
 import com.eslam.flash.core.Proto;
+import com.eslam.flash.core.Qr;
 import com.eslam.flash.core.Source;
 import com.eslam.flash.core.TransferReceiver;
 import com.eslam.flash.core.TransferSender;
@@ -52,6 +58,7 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
 
     private static final int REQ_PERM = 10;
     private static final int REQ_FILES = 11;
+    private static final int REQ_PICK = 12;
 
     private enum State { IDLE, WAIT, SCAN, TRANSFER, DONE, IOS }
 
@@ -61,12 +68,17 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     private LinearLayout devices;
     private View actions;
     private View devicesLabel;
-    private Button btnReceive;
-    private Button btnSend;
-    private Button btnBack;
-    private Button btnIphone;
+    private View btnReceive;
+    private View btnSend;
+    private View btnBack;
+    private View btnIphone;
     private Button btnFiles;
-    private TextView netInfo;
+    private View devicesScroll;
+    private View iosScroll;
+    private ImageView qrWifi;
+    private ImageView qrUrl;
+    private TextView wifiText;
+    private TextView urlText;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<TransferSender.Item> pendingItems = new ArrayList<>();
@@ -111,6 +123,7 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        edgeToEdge();
 
         status = findViewById(R.id.status);
         speed = findViewById(R.id.speed);
@@ -121,9 +134,16 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         btnReceive = findViewById(R.id.btnReceive);
         btnSend = findViewById(R.id.btnSend);
         btnBack = findViewById(R.id.btnBack);
+        findViewById(R.id.btnMenu).setOnClickListener(v ->
+                startActivity(new Intent(this, MenuActivity.class)));
         btnIphone = findViewById(R.id.btnIphone);
         btnFiles = findViewById(R.id.btnFiles);
-        netInfo = findViewById(R.id.netInfo);
+        devicesScroll = findViewById(R.id.devicesScroll);
+        iosScroll = findViewById(R.id.iosScroll);
+        qrWifi = findViewById(R.id.qrWifi);
+        qrUrl = findViewById(R.id.qrUrl);
+        wifiText = findViewById(R.id.wifiText);
+        urlText = findViewById(R.id.urlText);
 
         btnReceive.setOnClickListener(v -> {
             if (ensurePerms(1)) startReceive();
@@ -132,6 +152,11 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
             if (ensurePerms(2)) startSend();
         });
         btnBack.setOnClickListener(v -> reset());
+        if (getIntent() != null && "pc".equals(getIntent().getStringExtra("mode"))) {
+            btnReceive.post(() -> {
+                if (ensurePerms(3)) startIos();
+            });
+        }
         btnIphone.setOnClickListener(v -> {
             if (ensurePerms(3)) startIos();
         });
@@ -152,6 +177,47 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
             super.onBackPressed();
         } else {
             reset();
+        }
+    }
+
+    /** targetSdk 35 draws edge to edge: keep the content clear of the status bar and the nav bar. */
+    private void edgeToEdge() {
+        final View root = findViewById(R.id.root);
+        final int baseH = dp(22);
+        final int baseTop = dp(34);
+        final int baseBottom = dp(22);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int left = baseH;
+            int right = baseH;
+            int top = baseTop;
+            int bottom = baseBottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                left += i.left;
+                right += i.right;
+                top += i.top;
+                bottom += i.bottom;
+            } else {
+                left += insets.getSystemWindowInsetLeft();
+                right += insets.getSystemWindowInsetRight();
+                top += insets.getSystemWindowInsetTop();
+                bottom += insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(left, top, right, bottom);
+            return insets;
+        });
+        try {
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 30) {
+                getWindow().getDecorView().getWindowInsetsController().setSystemBarsAppearance(
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+            } else {
+                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -447,24 +513,70 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
             public void onHotspot(String ssid, String password) {
                 ui.post(() -> {
                     String ip = Hotspot.localAddress();
-                    StringBuilder sb = new StringBuilder();
-                    sb.append("الشبكة: ").append(ssid == null ? "-" : ssid).append('\n');
-                    sb.append("الباسورد: ").append(password == null ? "-" : password).append('\n');
-                    sb.append("العنوان: ").append(ip == null ? "-" : ip).append(":8080");
-                    netInfo.setText(sb.toString());
+                    showQr(ssid, password, ip);
                     setStatus("");
                 });
             }
 
             public void onHotspotFailed(String reason) {
                 ui.post(() -> {
-                    String ip = Hotspot.localAddress();
-                    netInfo.setText("العنوان: " + (ip == null ? "-" : ip) + ":8080");
+                    showQr(null, null, Hotspot.localAddress());
                     setStatus(reason);
                 });
             }
         });
         hotspot.start();
+    }
+
+    /** Draws the two QR codes: the hotspot to join, and the page to open. */
+    private void showQr(String ssid, String password, String ip) {
+        String url = "http://" + (ip == null ? "192.168.43.1" : ip) + ":8080/";
+        if (ssid != null && password != null) {
+            String payload = "WIFI:T:WPA;S:" + escapeWifi(ssid) + ";P:" + escapeWifi(password) + ";;";
+            qrWifi.setImageBitmap(qrBitmap(payload, 168));
+            qrWifi.setVisibility(View.VISIBLE);
+            wifiText.setText(ssid + "\n" + password);
+            wifiText.setVisibility(View.VISIBLE);
+        } else {
+            qrWifi.setVisibility(View.GONE);
+            wifiText.setVisibility(View.GONE);
+        }
+        qrUrl.setImageBitmap(qrBitmap(url, 168));
+        urlText.setText(url);
+    }
+
+    /** The WIFI: payload reserves backslash, semicolon, comma, colon and quote; escape them. */
+    private static String escapeWifi(String value) {
+        if (value == null) return "";
+        StringBuilder sb = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') sb.append('\\');
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private Bitmap qrBitmap(String payload, int sizeDp) {
+        boolean[][] m = Qr.encode(payload);
+        int px = Math.max(1, dp(sizeDp) / (m.length + 8));
+        int total = (m.length + 8) * px;
+        int[] pixels = new int[total * total];
+        java.util.Arrays.fill(pixels, 0xFFFFFFFF);
+        for (int r = 0; r < m.length; r++) {
+            for (int c = 0; c < m.length; c++) {
+                if (!m[r][c]) continue;
+                int x0 = (c + 4) * px;
+                int y0 = (r + 4) * px;
+                for (int y = y0; y < y0 + px; y++) {
+                    int rowStart = y * total;
+                    for (int x = x0; x < x0 + px; x++) {
+                        pixels[rowStart + x] = 0xFF000000;
+                    }
+                }
+            }
+        }
+        return Bitmap.createBitmap(pixels, total, total, Bitmap.Config.ARGB_8888);
     }
 
     private void offerPicked(List<Uri> uris) {
@@ -513,16 +625,55 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
 
     private void openPicker(boolean offer) {
         offering = offer;
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("*/*");
-        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        startActivityForResult(i, REQ_FILES);
+        if (offer) {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(i, REQ_FILES);
+        } else {
+            startActivityForResult(new Intent(this, PickActivity.class), REQ_PICK);
+        }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK) {
+            if (resultCode != RESULT_OK || data == null) {
+                reset();
+                return;
+            }
+            java.util.ArrayList<String> entries = data.getStringArrayListExtra("items");
+            pendingItems.clear();
+            if (entries != null) {
+                for (String entry : entries) {
+                    String[] parts = entry.split("\\|");
+                    if (parts.length < 3) continue;
+                    String uriOrPath = parts[0];
+                    String name = parts[1];
+                    long size;
+                    try {
+                        size = Long.parseLong(parts[2]);
+                    } catch (NumberFormatException e) {
+                        size = 0;
+                    }
+                    if (uriOrPath.startsWith("file://")) {
+                        File f = new File(uriOrPath.substring(7));
+                        pendingItems.add(new TransferSender.Item(name, f));
+                    } else {
+                        pendingItems.add(new TransferSender.Item(name,
+                                new UriSource(Uri.parse(uriOrPath), name, size)));
+                    }
+                }
+            }
+            if (pendingItems.isEmpty() || peerIp == null) {
+                reset();
+                return;
+            }
+            doSend();
+            return;
+        }
         if (requestCode != REQ_FILES) return;
         if (offering) {
             offering = false;
@@ -688,14 +839,11 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         boolean scan = state == State.SCAN;
         boolean transfer = state == State.TRANSFER;
         boolean ios = state == State.IOS;
-        netInfo.setVisibility(ios ? View.VISIBLE : View.GONE);
+        iosScroll.setVisibility(ios ? View.VISIBLE : View.GONE);
         btnFiles.setVisibility(ios ? View.VISIBLE : View.GONE);
         actions.setVisibility(idle ? View.VISIBLE : View.GONE);
         devicesLabel.setVisibility(scan ? View.VISIBLE : View.GONE);
-        devices.setVisibility(scan ? View.VISIBLE : View.GONE);
-        if (ios) {
-            netInfo.setText("بيجهز الشبكة…");
-        }
+        devicesScroll.setVisibility(scan ? View.VISIBLE : View.GONE);
         bar.setVisibility(transfer || state == State.DONE ? View.VISIBLE : View.GONE);
         btnBack.setVisibility(idle ? View.GONE : View.VISIBLE);
         if (idle) {
@@ -802,6 +950,9 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
     }
 
     private String deviceName() {
+        String saved = getSharedPreferences(MenuActivity.PREFS, MODE_PRIVATE)
+                .getString(MenuActivity.KEY_NAME, null);
+        if (saved != null && !saved.trim().isEmpty()) return saved.trim();
         String model = Build.MODEL == null ? "Android" : Build.MODEL.trim();
         return model.isEmpty() ? "Android" : model;
     }
