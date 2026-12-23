@@ -19,7 +19,13 @@ No Gradle. `aapt2` → `javac` → `d8` → `apksigner`.
 
 Toolchain expected under `/workspace/toolchain` (JDK 17, Android build-tools 34, platform android-33 jar). Override with `JAVA_HOME`, `BT`, `ANDROID_JAR`, `VER`, `VCODE`.
 
-The signing key lives in `keystore/flash.jks`; keep it, every future version has to be signed with the same key to install over this one.
+The signing key lives in `keystore/flash.jks`; keep it, every future version has to be signed with the same key to install over this one. The encrypted backup and restore steps are in `signing/`.
+
+## Reproducible builds
+
+`build.sh` rewrites every zip entry with a fixed 1980-01-01 timestamp (`tools/normalize_zip.py`) before aligning and signing, so the same source with the same key produces the same APK bytes — verified by building twice and comparing sha256. That makes it possible to prove a published APK came from a given commit.
+
+`toolchain.lock` pins the android.jar by sha256 plus the build-tools and JDK versions; the build refuses to run when the jar it finds is not the pinned one, so compileSdk cannot change silently on another machine.
 
 ## Layout
 
