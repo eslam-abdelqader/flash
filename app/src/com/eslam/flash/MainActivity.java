@@ -28,6 +28,10 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.ColorDrawable;
+import android.widget.ImageView;
+import android.widget.PopupWindow;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -604,7 +608,8 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         }
         android.net.Uri files = MediaStore.Files.getContentUri("external");
         String[] projection = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED};
+                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.MIME_TYPE};
         try (Cursor c = getContentResolver().query(files, projection, null, null,
                 MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
             if (c != null) {
@@ -614,7 +619,7 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
                     long size = c.isNull(2) ? 0 : c.getLong(2);
                     if (name == null || size <= 0) continue;
                     android.net.Uri uri = android.content.ContentUris.withAppendedId(files, c.getLong(0));
-                    found.add(new Object[]{name, size, uri});
+                    found.add(new Object[]{name, size, uri, c.getString(4)});
                     taken++;
                 }
             }
@@ -628,49 +633,89 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
             final String name = (String) row[0];
             final long size = (Long) row[1];
             final android.net.Uri uri = (android.net.Uri) row[2];
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.HORIZONTAL);
-            item.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            item.setBackgroundResource(R.drawable.bg_item);
-            item.setPadding(dp(10), dp(6), dp(10), dp(6));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
-            lp.bottomMargin = dp(6);
-            item.setLayoutParams(lp);
+            final String mime = (String) row[3];
 
-            TextView badge = new TextView(this);
-            badge.setText(extensionOf(name));
-            badge.setTextSize(10);
-            badge.setGravity(android.view.Gravity.CENTER);
-            badge.setTextColor(0xFF1B6EF3);
-            badge.setBackgroundResource(R.drawable.bg_grey);
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(26));
-            blp.setMarginEnd(dp(10));
-            badge.setLayoutParams(blp);
-            item.addView(badge);
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(android.view.Gravity.CENTER);
+            tile.setBackgroundResource(R.drawable.bg_tile);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(84), dp(84));
+            lp.setMarginEnd(dp(8));
+            tile.setLayoutParams(lp);
 
-            TextView label = new TextView(this);
-            label.setText(name);
-            label.setTextSize(14);
-            label.setTextColor(0xFF12203B);
-            label.setSingleLine(true);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            label.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            item.addView(label);
+            if (mime != null && mime.startsWith("image/")) {
+                ImageView thumb = new ImageView(this);
+                thumb.setLayoutParams(new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                tile.addView(thumb);
+                loadThumb(thumb, uri, dp(84));
+            } else {
+                TextView glyph = new TextView(this);
+                glyph.setText(glyphFor(mime, name));
+                glyph.setTextSize(13);
+                glyph.setTypeface(null, android.graphics.Typeface.BOLD);
+                glyph.setGravity(android.view.Gravity.CENTER);
+                glyph.setTextColor(tintFor(mime));
+                tile.addView(glyph);
 
-            TextView sizeView = new TextView(this);
-            sizeView.setText(Proto.human(size));
-            sizeView.setTextSize(12);
-            sizeView.setTextColor(0xFF6B7488);
-            item.addView(sizeView);
+                TextView caption = new TextView(this);
+                caption.setText(Proto.human(size));
+                caption.setTextSize(10);
+                caption.setTextColor(0xFF6B7488);
+                caption.setGravity(android.view.Gravity.CENTER);
+                caption.setPadding(0, dp(2), 0, 0);
+                tile.addView(caption);
+            }
 
-            item.setOnClickListener(v -> {
+            tile.setOnClickListener(v -> {
                 directItem = new TransferSender.Item(name, new UriSource(uri, name, size));
                 if (state == State.IDLE) startSend();
             });
-            recentRows.addView(item);
+            recentRows.addView(tile);
         }
         recentBox.setVisibility(View.VISIBLE);
+    }
+
+    /** Decodes a small thumbnail off the main thread. */
+    private void loadThumb(final ImageView view, final android.net.Uri uri, final int targetPx) {
+        new Thread(() -> {
+            Bitmap bmp = null;
+            try (InputStream probe = getContentResolver().openInputStream(uri)) {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeStream(probe, null, bounds);
+                int sample = 1;
+                while (bounds.outWidth / (sample * 2) >= targetPx && bounds.outHeight / (sample * 2) >= targetPx) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    bmp = BitmapFactory.decodeStream(in, null, opts);
+                }
+            } catch (Exception ignored) {
+            }
+            if (bmp != null) {
+                final Bitmap ready = bmp;
+                ui.post(() -> view.setImageBitmap(ready));
+            }
+        }, "flash-thumb").start();
+    }
+
+    private String glyphFor(String mime, String name) {
+        if (mime != null && mime.startsWith("video/")) return "فيديو";
+        if (mime != null && mime.equals("application/pdf")) return "PDF";
+        if (mime != null && (mime.contains("vnd.android.package") || name.endsWith(".apk"))) return "تطبيق";
+        if (mime != null && mime.startsWith("audio/")) return "صوت";
+        return extensionOf(name);
+    }
+
+    private int tintFor(String mime) {
+        if (mime != null && mime.startsWith("video/")) return 0xFF6C4BD8;
+        if (mime != null && mime.equals("application/pdf")) return 0xFFD8452B;
+        if (mime != null && (mime.contains("vnd.android.package") || mime.startsWith("audio/"))) return 0xFF17A673;
+        return 0xFF1B6EF3;
     }
 
     private boolean ensureReadable() {
@@ -1116,32 +1161,35 @@ public class MainActivity extends Activity implements P2p.Callback, Lan.Callback
         return MenuActions.deviceName(this);
     }
 
-    /** Small popup under the menu icon, dismissing on a tap outside. */
+    /** Rounded card that drops under the menu icon, dismissing on a tap outside. */
     private void showMenu(View anchor) {
-        android.widget.PopupMenu popup = new android.widget.PopupMenu(this, anchor);
-        popup.getMenu().add(0, 1, 0, "مشاركة للكمبيوتر");
-        popup.getMenu().add(0, 2, 1, "معلوماتي");
-        popup.getMenu().add(0, 3, 2, "دعوة");
-        popup.getMenu().add(0, 4, 3, "حول");
-        popup.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case 1:
-                    MenuActions.shareToPc(this);
-                    return true;
-                case 2:
-                    MenuActions.showInfo(this);
-                    return true;
-                case 3:
-                    MenuActions.invite(this);
-                    return true;
-                case 4:
-                    MenuActions.showAbout(this);
-                    return true;
-                default:
-                    return false;
-            }
+        View card = getLayoutInflater().inflate(R.layout.menu_popup, null);
+        final PopupWindow popup = new PopupWindow(card,
+                dp(208), android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(0x00000000));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        card.findViewById(R.id.mPc).setOnClickListener(v -> {
+            popup.dismiss();
+            MenuActions.shareToPc(this);
         });
-        popup.show();
+        card.findViewById(R.id.mInfo).setOnClickListener(v -> {
+            popup.dismiss();
+            MenuActions.showInfo(this);
+        });
+        card.findViewById(R.id.mInvite).setOnClickListener(v -> {
+            popup.dismiss();
+            MenuActions.invite(this);
+        });
+        card.findViewById(R.id.mAbout).setOnClickListener(v -> {
+            popup.dismiss();
+            MenuActions.showAbout(this);
+        });
+        popup.showAsDropDown(anchor, dp(4), dp(2));
+        card.setAlpha(0f);
+        card.setScaleX(0.94f);
+        card.setScaleY(0.94f);
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140).start();
     }
 
     private File receiveDir() {
