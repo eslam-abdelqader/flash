@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/menuCard"
+    android:layout_width="208dp"
+    android:layout_height="wrap_content"
+    android:layoutDirection="rtl"
+    android:background="@drawable/bg_menu"
+    android:elevation="10dp"
+    android:orientation="vertical"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
+
+    <TextView
+        android:id="@+id/mPc"
+        style="@style/PopupRow"
+        android:text="مشاركة للكمبيوتر" />
+
+    <TextView
+        android:id="@+id/mInfo"
+        style="@style/PopupRow"
+        android:text="معلوماتي" />
+
+    <TextView
+        android:id="@+id/mInvite"
+        style="@style/PopupRow"
+        android:text="دعوة" />
+
+    <TextView
+        android:id="@+id/mAbout"
+        style="@style/PopupRow"
+        android:text="حول" />
+</LinearLayout>

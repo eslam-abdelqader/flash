@@ -33,16 +33,14 @@
                 android:textColor="#0B2A5B"
                 android:textSize="26sp" />
 
-            <TextView
-                android:id="@+id/title"
+            <ImageView
+                android:id="@+id/logo"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
-                android:gravity="center"
-                android:text="Flash"
-                android:textColor="#0B2A5B"
-                android:textSize="26sp"
-                android:textStyle="bold" />
+                android:adjustViewBounds="true"
+                android:contentDescription="Flash"
+                android:src="@drawable/ic_launcher" />
 
             <View
                 android:layout_width="44dp"
@@ -183,7 +181,7 @@
             android:id="@+id/recentBox"
             android:layout_width="288dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="14dp"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -195,12 +193,19 @@
                 android:textColor="#6B7488"
                 android:textSize="13sp" />
 
-            <LinearLayout
-                android:id="@+id/recentRows"
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="vertical" />
+                android:layout_marginTop="8dp"
+                android:clipToPadding="false"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/recentRows"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
         </LinearLayout>
     </LinearLayout>
 
